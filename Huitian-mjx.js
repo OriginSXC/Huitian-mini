@@ -21,6 +21,8 @@ const CONCURRENCY      = cfg.CONCURRENCY || 3        // 同时下载几张
 const BATCH_SIZE       = cfg.BATCH_SIZE || 10        // 每条合并转发几张，超出分条发
 const DELAY_MS         = cfg.DELAY_MS || 1000        // 分条发送间隔
 const CACHE_HOURS      = cfg.CACHE_HOURS || 6        // 分类列表 / 页数缓存多久
+const RECENT_SIZE      = cfg.RECENT_SIZE || 60       // 每个群/私聊记住最近发过的多少帖，避免重复
+const PICK_PAGES       = cfg.PICK_PAGES || 4         // 找没发过的帖子时最多翻几页
 // ===========================================
 
 // 站点导航抓不到时用的兜底分类（ThinkCMF 的 term id）
@@ -151,14 +153,51 @@ function matchCategory(categories, input) {
     || null
 }
 
-const parseArticles = (html, cid) =>
-  [...new Set([...html.matchAll(new RegExp(`/article/(\\d+)/cid/${cid}\\.html`, 'g'))].map(m => m[1]))]
+// 列表卡片：<a href="/article/{aid}/cid/{cid}.html" title="标题">
+function parsePosts(html, cid) {
+  const posts = new Map()
+  for (const m of html.matchAll(new RegExp(`/article/(\\d+)/cid/${cid}\\.html"(?:\\s+title="([^"]*)")?`, 'g'))) {
+    if (!posts.has(m[1]) || !posts.get(m[1])) posts.set(m[1], decodeHtml(m[2]))
+  }
+  return [...posts].map(([aid, title]) => ({ aid, title }))
+}
+
+// ================= 去重：每个会话记住最近发过的帖子 =================
+// 全站才两百多帖，纯随机很容易短时间撞上同一帖；而且约四分之一的帖子是「同标题、不同图」，
+// 看起来也像重复。所以按帖子 ID 和标题两个维度记，选帖时优先没发过的，
+// 实在都发过就挑最久以前发的那个。
+const recent = new Map()   // chat -> Map(key -> seq)
+let recentSeq = 0
+const titleKey = (t) => `t:${String(t || '').replace(/\s+/g, '')}`
+const postKeys = (post) => [`a:${post.aid}`, ...(post.title ? [titleKey(post.title)] : [])]
+
+function lastSeen(chat, post) {
+  const m = recent.get(chat)
+  return m ? Math.max(-1, ...postKeys(post).map(k => m.get(k) ?? -1)) : -1
+}
+
+function remember(chat, post) {
+  let m = recent.get(chat)
+  if (!m) recent.set(chat, (m = new Map()))
+  recentSeq++
+  for (const k of postKeys(post)) { m.delete(k); m.set(k, recentSeq) }
+  while (m.size > RECENT_SIZE * 2) m.delete(m.keys().next().value)
+}
+
+function shuffle(arr) {
+  const a = arr.slice()
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
 
 const parseMaxPage = (html, cid) =>
   Math.max(1, ...[...html.matchAll(new RegExp(`/list/${cid}/p/(\\d+)\\.html`, 'g'))].map(m => Number(m[1])))
 
-// 随机挑一个帖子：先随机页、再随机帖
-async function pickArticle(cid) {
+// 随机挑一个帖子：先随机页、再随机帖；优先这个会话没发过的
+async function pickArticle(cid, chat) {
   const known = cache.maxPage.get(cid)
   let maxPage = known && fresh(known.at) ? known.pages : 0
   let firstHtml = null
@@ -167,11 +206,18 @@ async function pickArticle(cid) {
     maxPage = parseMaxPage(firstHtml, cid)
     cache.maxPage.set(cid, { pages: maxPage, at: Date.now() })
   }
-  const page = randInt(1, maxPage)
-  const html = page === 1 && firstHtml ? firstHtml : await fetchHtml(`${BASE_URL}/list/${cid}/p/${page}.html`)
-  const ids = parseArticles(html, cid)
-  if (!ids.length) throw new Error(`第 ${page} 页没有帖子`)
-  return pickOne(ids)
+  let best = null
+  const pages = shuffle(Array.from({ length: maxPage }, (_, i) => i + 1)).slice(0, PICK_PAGES)
+  for (const page of pages) {
+    const html = page === 1 && firstHtml ? firstHtml : await fetchHtml(`${BASE_URL}/list/${cid}/p/${page}.html`)
+    for (const post of shuffle(parsePosts(html, cid))) {
+      const seen = lastSeen(chat, post)
+      if (seen < 0) return post
+      if (!best || seen < best.seen) best = { ...post, seen }
+    }
+  }
+  if (!best) throw new Error('列表页没有帖子')
+  return best
 }
 
 async function readArticle(aid, cid) {
@@ -183,11 +229,11 @@ async function readArticle(aid, cid) {
 }
 
 // 拿一整帖：帖子没图 / 一张都下不动就换下一个帖子；下到几张算几张
-async function fetchPost(category) {
+async function fetchPost(category, chat) {
   let lastErr = null
   for (let i = 0; i < MAX_TRIES; i++) {
     try {
-      const aid = await pickArticle(category.id)
+      const { aid } = await pickArticle(category.id, chat)
       const { title, images } = await readArticle(aid, category.id)
       if (!images.length) throw new Error(`帖子 ${aid} 没有图片`)
       const got = await mapLimit(images.slice(0, MAX_IMAGES), CONCURRENCY, async (url) => {
@@ -198,6 +244,7 @@ async function fetchPost(category) {
       })
       const b64s = got.filter(Boolean)
       if (!b64s.length) throw new Error(`帖子 ${aid} 的 ${images.length} 张图全部下载失败`)
+      Bot?.logger?.mark?.(`[mjx] [${category.name}] 帖子 ${aid}：${title}（${b64s.length}/${images.length} 张）`)
       return { title, images: b64s, total: images.length, aid }
     } catch (err) {
       lastErr = err
@@ -271,9 +318,10 @@ export class mjx extends plugin {
 
     try {
       let post
-      try { post = await fetchPost(category) } catch {
+      try { post = await fetchPost(category, key) } catch {
         return e.reply(`这会儿 [${category.name}] 的图库拥挤或失效了，请稍后再试吧~`)
       }
+      remember(key, post)
 
       const seg = await getSegment()
       const sender = senderOf(e)
