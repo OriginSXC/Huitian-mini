@@ -276,7 +276,7 @@ xjj_r18:
     - '/2022.08/Rumi/beauty_1654406905636.mp4'
 
 
-# 买家秀配置（#mjx，图源 ikmjx.com）
+# 买家秀配置（#mjx）
 mjx:
   # 发送被 QQ 按图片 MD5 拦下时，改哈希（插注释段，像素不变）重投一次
   SEND_REHASH: true
@@ -288,4 +288,8 @@ mjx:
   FETCH_TIMEOUT: 10000           # 列表页 / 帖子页超时
   DOWNLOAD_TIMEOUT: 20000        # 单张图片下载超时
   MAX_TRIES: 3                   # 帖子没图或图下不动时，一次指令最多换几个帖子
+  MAX_IMAGES: 10                 # 一组最多发几张（站点每帖 3~9 张，通常整帖发完）
+  CONCURRENCY: 3                 # 同时下载几张
+  BATCH_SIZE: 10                 # 每条合并转发几张，超出分条发
+  DELAY_MS: 1000                 # 分条发送间隔
   CACHE_HOURS: 6                 # 分类列表与各分类页数的缓存时长

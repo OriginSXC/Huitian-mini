@@ -2,6 +2,7 @@ import plugin from '../../lib/plugins/plugin.js'
 import fetch from 'node-fetch'
 import https from 'https'
 import Config from './config/config.js'
+import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock, replyOrThrow } from './utils/qq-rehash.js'
 
 // ====== 读取 YAML 配置 ======
@@ -15,6 +16,10 @@ const SHARP_MAX_BYTES  = cfg.SHARP_MAX_BYTES || 1638400  // 原图超过这么�
 const FETCH_TIMEOUT    = cfg.FETCH_TIMEOUT || 10000
 const DOWNLOAD_TIMEOUT = cfg.DOWNLOAD_TIMEOUT || 20000
 const MAX_TRIES        = cfg.MAX_TRIES || 3          // 一次指令最多换几个帖子
+const MAX_IMAGES       = cfg.MAX_IMAGES || 10        // 一组最多发几张（站点每帖 3~9 张）
+const CONCURRENCY      = cfg.CONCURRENCY || 3        // 同时下载几张
+const BATCH_SIZE       = cfg.BATCH_SIZE || 10        // 每条合并转发几张，超出分条发
+const DELAY_MS         = cfg.DELAY_MS || 1000        // 分条发送间隔
 const CACHE_HOURS      = cfg.CACHE_HOURS || 6        // 分类列表 / 页数缓存多久
 // ===========================================
 
@@ -48,6 +53,16 @@ async function loadSharp() {
 
 const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
 const pickOne = (arr) => arr[randInt(0, arr.length - 1)]
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+
+// 限并发 map，结果顺序与输入一致
+async function mapLimit(list, limit, fn) {
+  const out = new Array(list.length)
+  let next = 0
+  const worker = async () => { while (next < list.length) { const i = next++; out[i] = await fn(list[i], i) } }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), list.length) }, worker))
+  return out
+}
 
 function errText(err) {
   if (err instanceof Error) return err.message
@@ -167,23 +182,39 @@ async function readArticle(aid, cid) {
   return { title, images }
 }
 
-// 拿一张图：帖子没图 / 图下不动就换下一个帖子
-async function fetchOne(category) {
+// 拿一整帖：帖子没图 / 一张都下不动就换下一个帖子；下到几张算几张
+async function fetchPost(category) {
   let lastErr = null
   for (let i = 0; i < MAX_TRIES; i++) {
     try {
       const aid = await pickArticle(category.id)
       const { title, images } = await readArticle(aid, category.id)
       if (!images.length) throw new Error(`帖子 ${aid} 没有图片`)
-      const url = pickOne(images)
-      const b64 = await downloadImage(url)
-      return { title, b64, aid }
+      const got = await mapLimit(images.slice(0, MAX_IMAGES), CONCURRENCY, async (url) => {
+        try { return await downloadImage(url) } catch (err) {
+          Bot?.logger?.warn?.(`[mjx] 帖子 ${aid} 有图下载失败：${errText(err)}`)
+          return null
+        }
+      })
+      const b64s = got.filter(Boolean)
+      if (!b64s.length) throw new Error(`帖子 ${aid} 的 ${images.length} 张图全部下载失败`)
+      return { title, images: b64s, total: images.length, aid }
     } catch (err) {
       lastErr = err
       Bot?.logger?.warn?.(`[mjx] [${category.name}] 第 ${i + 1} 次取图失败：${errText(err)}`)
     }
   }
   throw lastErr || new Error('未知错误')
+}
+
+// 一批节点：有合并转发就打包，没有就逐条发；失败会抛出，交给外层改哈希重投
+async function sendNodes(e, nodes) {
+  const ctx = e.group || e.friend
+  if (typeof ctx?.makeForwardMsg === 'function') {
+    await replyOrThrow(e, await ctx.makeForwardMsg(nodes))
+  } else {
+    for (const node of nodes) await replyOrThrow(e, node.message)
+  }
 }
 
 // ================= 防刷屏：同一个群/私聊同时只跑一单 =================
@@ -195,7 +226,7 @@ export class mjx extends plugin {
   constructor() {
     super({
       name: '买家秀',
-      dsc: '爱看买家秀随机图，支持按分类',
+      dsc: '买家秀随机组图（合并转发），支持按分类',
       event: 'message',
       priority: 5000,
       rule: [
@@ -233,34 +264,49 @@ export class mjx extends plugin {
     const key = busyKey(e)
     const since = busy.get(key)
     if (since && Date.now() - since < BUSY_TTL) {
-      await e.reply('上一张还在挑，稍等一下~')
+      await e.reply('上一组还在挑，稍等一下~')
       return true
     }
     busy.set(key, Date.now())
 
     try {
-      let got
-      try { got = await fetchOne(category) } catch {
+      let post
+      try { post = await fetchPost(category) } catch {
         return e.reply(`这会儿 [${category.name}] 的图库拥挤或失效了，请稍后再试吧~`)
       }
 
       const seg = await getSegment()
-      const msg = [`【${category.name}】${got.title || ''}`.trim() + '\n', seg.image(got.b64)]
-      try {
-        await replyOrThrow(e, msg)
-      } catch (err) {
-        // QQ 按图片 MD5 做风控缓存，改哈希（像素不变）后重投一次
-        if (SEND_REHASH && looksLikeQQBlock(err)) {
-          try {
-            await replyOrThrow(e, rehashNodes(msg))
-            Bot?.logger?.mark?.(`[mjx] 首投被拦（${errText(err)}），改哈希重投成功`)
-            return true
-          } catch (err2) {
-            Bot?.logger?.warn?.(`[mjx] 改哈希重投仍失败：${errText(err2)}`)
+      const sender = senderOf(e)
+      const nickname = `${sender.nickname} ｜ ${category.name}`
+      const n = post.images.length
+      const header = `【${category.name}】${post.title || ''}`.trim() + `\n共 ${n} 张`
+      const imageNodes = post.images.map((b64, idx) => ({
+        user_id: sender.uin, nickname, message: [`${idx + 1}/${n}`, seg.image(b64)]
+      }))
+
+      for (let i = 0; i < n; i += BATCH_SIZE) {
+        const nodes = imageNodes.slice(i, i + BATCH_SIZE)
+        if (i === 0) nodes.unshift({ user_id: sender.uin, nickname, message: header })
+        try {
+          await sendNodes(e, nodes)
+        } catch (err) {
+          // QQ 按图片 MD5 做风控缓存，改哈希（像素不变）后重投一次，再不行才逐条降级
+          let sent = false
+          if (SEND_REHASH && looksLikeQQBlock(err)) {
+            try {
+              await sendNodes(e, rehashNodes(nodes))
+              Bot?.logger?.mark?.(`[mjx] 首投被拦（${errText(err)}），改哈希重投成功`)
+              sent = true
+            } catch (err2) {
+              Bot?.logger?.warn?.(`[mjx] 改哈希重投仍失败：${errText(err2)}`)
+            }
+          }
+          if (!sent) {
+            Bot?.logger?.warn?.(`[mjx] 合并转发失败，改逐条发送：${errText(err)}`)
+            for (const node of nodes) { try { await e.reply(node.message) } catch {} }
           }
         }
-        Bot?.logger?.warn?.(`[mjx] 发送失败：${errText(err)}`)
-        await e.reply('图片获取到了，但发送出错了')
+        if (i + BATCH_SIZE < n) await sleep(DELAY_MS)
       }
       return true
     } finally {
