@@ -236,7 +236,22 @@ function rehashNodes (nodes) {
   return walk(nodes)
 }
 
+/**
+ * 发一条回复，失败就抛异常，好让调用方的 catch 走改哈希重投。
+ * TRSS 包过的 e.reply 不会抛：适配器抛的错被 loader 接住，变成返回 { error: [err] }，
+ * 只写 try/catch 的话重投永远触发不了。其它 Yunzai 分支直接抛的照样会抛出去。
+ */
+async function replyOrThrow (e, msg) {
+  const res = await e.reply(msg)
+  if (res?.error?.length) throw res.error[0]
+  if (res === false || res?.status === 'failed' || (res?.retcode != null && res.retcode !== 0)) {
+    throw new Error(`无有效回执：${JSON.stringify(res)?.slice(0, 200)}`)
+  }
+  return res
+}
+
 export {
+  replyOrThrow,
   rehashNodes,
   rehashBuffer,
   rehashBase64,

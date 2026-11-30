@@ -869,6 +869,8 @@ async function collectImages (queue, want, referer, gapMs, sharpLib, upgrade = n
 
 // 适配器有时不抛错但也没真发出去（返回空 / status=failed）：当成失败，交给上层重试/降级
 function assertSent (res, how) {
+  // TRSS 的 e.reply 失败不抛异常，而是返回 { error: [err] }
+  if (res?.error?.length) throw res.error[0]
   const bad = res == null || res === false || res?.status === 'failed' || (res?.retcode != null && res.retcode !== 0)
   if (bad) throw new Error(`${how} 无有效回执：${JSON.stringify(res)?.slice(0, 200)}`)
   Bot?.logger?.mark?.(`[woc] ${how} 回执：${JSON.stringify(res)?.slice(0, 160)}`)

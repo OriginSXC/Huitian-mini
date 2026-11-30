@@ -5,7 +5,7 @@ import https from 'https'
 import crypto from 'crypto'
 import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
-import { rehashNodes, looksLikeQQBlock } from './utils/qq-rehash.js'
+import { rehashNodes, looksLikeQQBlock, replyOrThrow } from './utils/qq-rehash.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('xjj')
@@ -387,9 +387,9 @@ export class xjjUltimate extends plugin {
         try {
           const ctx = e.group || e.friend
           if (typeof ctx?.makeForwardMsg === 'function') {
-            await e.reply(await ctx.makeForwardMsg(nodes))
+            await replyOrThrow(e, await ctx.makeForwardMsg(nodes))
           } else {
-            for (const node of nodes) await e.reply(node.message)
+            for (const node of nodes) await replyOrThrow(e, node.message)
           }
         } catch (err) {
           // QQ 侧按图片 MD5 做风控缓存，同一份字节反复投会被吞。
@@ -399,9 +399,9 @@ export class xjjUltimate extends plugin {
               const again = rehashNodes(nodes)
               const ctx2 = e.group || e.friend
               if (typeof ctx2?.makeForwardMsg === 'function') {
-                await e.reply(await ctx2.makeForwardMsg(again))
+                await replyOrThrow(e, await ctx2.makeForwardMsg(again))
               } else {
-                for (const node of again) await e.reply(node.message)
+                for (const node of again) await replyOrThrow(e, node.message)
               }
               Bot?.logger?.mark?.(`[xjj] 首投被拦（${errText(err)}），改哈希重投成功`)
               if (i + BATCH_SIZE < images.length) await sleep(1000)
