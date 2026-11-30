@@ -2,7 +2,7 @@ import plugin from '../../lib/plugins/plugin.js'
 import fetch from 'node-fetch'
 import https from 'https'
 import Config from './config/config.js'
-import { rehashNodes, looksLikeQQBlock } from './utils/qq-rehash.js'
+import { rehashNodes, looksLikeQQBlock, replyOrThrow } from './utils/qq-rehash.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('mjx')
@@ -11,6 +11,7 @@ const BASE_URL         = String(cfg.BASE_URL || 'https://ikmjx.com').replace(/\/
 const USE_SHARP        = cfg.USE_SHARP ?? true
 const SHARP_QUALITY    = cfg.SHARP_QUALITY || 80
 const SHARP_WIDTH      = cfg.SHARP_WIDTH || 1080
+const SHARP_MAX_BYTES  = cfg.SHARP_MAX_BYTES || 1638400  // 原图超过这么大才压缩
 const FETCH_TIMEOUT    = cfg.FETCH_TIMEOUT || 10000
 const DOWNLOAD_TIMEOUT = cfg.DOWNLOAD_TIMEOUT || 20000
 const MAX_TRIES        = cfg.MAX_TRIES || 3          // 一次指令最多换几个帖子
@@ -85,7 +86,9 @@ function isImageBuffer(buf) {
 async function downloadImage(url) {
   let buffer = Buffer.from(await (await request(url, DOWNLOAD_TIMEOUT)).arrayBuffer())
   if (!isImageBuffer(buffer)) throw new Error('返回的不是图片')
-  const sharp = await loadSharp()
+  // 站点原图基本是 1080 宽上下、几十到两百 KB 的 JPEG，再压一遍只省一两成、小图还会降质，
+  // 所以只在原图过大时才动 sharp，平时原样发
+  const sharp = buffer.length > SHARP_MAX_BYTES ? await loadSharp() : null
   if (sharp) {
     try {
       buffer = await sharp(buffer).rotate().resize({ width: SHARP_WIDTH, withoutEnlargement: true }).jpeg({ quality: SHARP_QUALITY }).toBuffer()
@@ -244,12 +247,12 @@ export class mjx extends plugin {
       const seg = await getSegment()
       const msg = [`【${category.name}】${got.title || ''}`.trim() + '\n', seg.image(got.b64)]
       try {
-        await e.reply(msg)
+        await replyOrThrow(e, msg)
       } catch (err) {
         // QQ 按图片 MD5 做风控缓存，改哈希（像素不变）后重投一次
         if (SEND_REHASH && looksLikeQQBlock(err)) {
           try {
-            await e.reply(rehashNodes(msg))
+            await replyOrThrow(e, rehashNodes(msg))
             Bot?.logger?.mark?.(`[mjx] 首投被拦（${errText(err)}），改哈希重投成功`)
             return true
           } catch (err2) {

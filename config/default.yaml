@@ -282,6 +282,7 @@ mjx:
   SEND_REHASH: true
   BASE_URL: 'https://ikmjx.com'
   USE_SHARP: true
+  SHARP_MAX_BYTES: 1638400       # 原图超过这么大才用 sharp 压缩；站点原图多在 200KB 内，平时原样发
   SHARP_QUALITY: 80
   SHARP_WIDTH: 1080
   FETCH_TIMEOUT: 10000           # 列表页 / 帖子页超时
