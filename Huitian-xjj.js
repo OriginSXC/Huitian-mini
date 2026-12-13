@@ -6,10 +6,12 @@ import crypto from 'crypto'
 import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock, replyOrThrow } from './utils/qq-rehash.js'
+import { armRecall, recallSeconds } from './utils/recall.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('xjj')
 const SEND_REHASH = cfg.SEND_REHASH ?? true   // 发送被 QQ 拦下时改图片哈希重投
+const RECALL_SEC  = recallSeconds(cfg.RECALL_ENABLE, cfg.RECALL_DELAY)   // 定时撤回秒数，0 = 不撤
 
 const BATCH_SIZE           = cfg.BATCH_SIZE || 3              // 每条合并转发几张，同时也是下载并发数
 const IMG_COUNT_MIN        = cfg.IMG_COUNT_MIN || 3
@@ -333,6 +335,7 @@ export class xjjUltimate extends plugin {
 
   // 返回 false 表示放行给其它插件
   async runExclusive(e, fn) {
+    armRecall(e, RECALL_SEC, 'xjj')   // 走到这里才算接了这条指令，之后发的消息都按配置撤回
     const key = busyKey(e)
     const since = busy.get(key)
     if (since && Date.now() - since < BUSY_TTL) {

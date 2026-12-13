@@ -3,10 +3,13 @@ import sharp from 'sharp'
 import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock } from './utils/qq-rehash.js'
+import { armRecall, ctxOf, recallSeconds } from './utils/recall.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('woc')
 const SEND_REHASH          = cfg.SEND_REHASH ?? true            // 发送被 QQ 拦下时改图片哈希重投
+const RECALL_SEC           = recallSeconds(cfg.RECALL_ENABLE, cfg.RECALL_DELAY)          // 定时撤回秒数，0 = 不撤
+const RECALL_R18_SEC       = recallSeconds(cfg.RECALL_R18_ENABLE, cfg.RECALL_R18_DELAY)  // R18 轮次单独的撤回秒数
 
 const BATCH_SIZE          = cfg.BATCH_SIZE || 5          
 const DELAY_MS            = cfg.DELAY_MS || 1600       
@@ -957,6 +960,7 @@ export class example extends plugin {
             : '[woc] 群聊场景，R18 分类已自动降级为非 R18'
         )
       }
+      armRecall(e, r18 ? RECALL_R18_SEC : RECALL_SEC, r18 ? 'woc-R18' : 'woc')
 
       let pool = await loadPool(r18)
       if (!pool || pool.groups.length === 0) {
@@ -973,7 +977,7 @@ export class example extends plugin {
       let gapMs       = numOr(pool.gapMs, DL_GAP_MS)   // 各源图床脾气不同，间隔按源走
       let pickOrder   = pool.r18 ? R18_PICK_ORDER : PICK_ORDER
 
-      const ctx = e.group || e.friend
+      const ctx = ctxOf(e)
       if (!ctx) return e.reply('不支持的会话类型')
 
       const sharpLib = await loadSharp()

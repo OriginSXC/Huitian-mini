@@ -46,6 +46,13 @@ mys_cos:
 woc:
   # 发送被 QQ 按图片 MD5 拦下时，改哈希（插注释段，像素不变）重投一次
   SEND_REHASH: true
+  # 定时撤回：开启后本功能发出的提示和图片会在 RECALL_DELAY 秒后自动撤回（只撤机器人自己的消息）
+  # QQ 限制：超过 120 秒的消息只有机器人是群管理 / 群主才撤得回，私聊撤不回
+  RECALL_ENABLE: false
+  RECALL_DELAY: 60
+  # R18 轮次单独的撤回设置：掷中 R18 的那一次按这两项撤回，不看上面的普通设置
+  RECALL_R18_ENABLE: false
+  RECALL_R18_DELAY: 30
   BATCH_SIZE: 5
   DELAY_MS: 1600
   MAX_TOTAL: 10
@@ -160,6 +167,10 @@ woc:
 xjj:
   # 发送被 QQ 按图片 MD5 拦下时，改哈希（插注释段，像素不变）重投一次
   SEND_REHASH: true
+  # 定时撤回：开启后本功能发出的提示和图片会在 RECALL_DELAY 秒后自动撤回（只撤机器人自己的消息）
+  # QQ 限制：超过 120 秒的消息只有机器人是群管理 / 群主才撤得回，私聊撤不回
+  RECALL_ENABLE: false
+  RECALL_DELAY: 60
   BATCH_SIZE: 3
   IMG_COUNT_MIN: 3
   IMG_COUNT_MAX: 5
@@ -175,6 +186,10 @@ xjj:
 xjj_r18:
   # 发送被 QQ 按图片 MD5 拦下时，改哈希（插注释段，像素不变）重投一次
   SEND_REHASH: true
+  # 定时撤回：开启后本功能发出的提示和图片会在 RECALL_DELAY 秒后自动撤回（只撤机器人自己的消息）
+  # QQ 限制：超过 120 秒的消息只有机器人是群管理 / 群主才撤得回，私聊撤不回
+  RECALL_ENABLE: false
+  RECALL_DELAY: 60
   CMD_PREFIX: 'r18xjj'   # 主命令前缀：#r18xjj（图片）、#r18xjjpro（视频）
   ENABLE: true
   PRIVATE_ONLY: true        # true：只在私聊开放；false：群聊也放
@@ -280,6 +295,10 @@ xjj_r18:
 mjx:
   # 发送被 QQ 按图片 MD5 拦下时，改哈希（插注释段，像素不变）重投一次
   SEND_REHASH: true
+  # 定时撤回：开启后本功能发出的提示和图片会在 RECALL_DELAY 秒后自动撤回（只撤机器人自己的消息）
+  # QQ 限制：超过 120 秒的消息只有机器人是群管理 / 群主才撤得回，私聊撤不回
+  RECALL_ENABLE: false
+  RECALL_DELAY: 60
   BASE_URL: 'https://ikmjx.com'
   USE_SHARP: true
   SHARP_MAX_BYTES: 1638400       # 原图超过这么大才用 sharp 压缩；站点原图多在 200KB 内，平时原样发

@@ -4,10 +4,12 @@ import https from 'https'
 import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock, replyOrThrow } from './utils/qq-rehash.js'
+import { armRecall, recallSeconds } from './utils/recall.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('mjx')
 const SEND_REHASH      = cfg.SEND_REHASH ?? true
+const RECALL_SEC       = recallSeconds(cfg.RECALL_ENABLE, cfg.RECALL_DELAY)   // 定时撤回秒数，0 = 不撤
 const BASE_URL         = String(cfg.BASE_URL || 'https://ikmjx.com').replace(/\/+$/, '')
 const USE_SHARP        = cfg.USE_SHARP ?? true
 const SHARP_QUALITY    = cfg.SHARP_QUALITY || 80
@@ -295,6 +297,7 @@ export class mjx extends plugin {
   }
 
   async mjx(e) {
+    armRecall(e, RECALL_SEC, 'mjx')
     const arg = (e.msg.match(/^#mjx\s*(.*)$/i)?.[1] || '').trim()
     const categories = await getCategories()
 

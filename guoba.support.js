@@ -62,6 +62,11 @@ const lines = (field, label, help = '') => ({
   field, label, bottomHelpMessage: help, component: 'InputTextArea', kind: 'lines',
   componentProps: { placeholder: '一行一个', autoSize: { minRows: 3, maxRows: 12 } }
 })
+const RECALL_HELP = '只撤机器人自己发的提示和图片 / 视频；QQ 限制：超过 120 秒的只有机器人是群管理 / 群主才撤得回，私聊撤不回'
+const recall = (sec, label = '定时撤回', prefix = 'RECALL_', help = '开启后本功能发出的消息会在下面设定的秒数后自动撤回') => [
+  sw(`${sec}.${prefix}ENABLE`, label, help),
+  num(`${sec}.${prefix}DELAY`, '撤回延时(秒)', RECALL_HELP, { min: 1, max: 3600 })
+]
 const groups = (field, label = '推送群') => tags(field, label, '推送目标群号，回车添加；留空则不注册定时任务', 'strList', '请输入群号')
 
 const PICK_ORDER = [
@@ -166,6 +171,9 @@ const SCHEMAS = [
   num('woc.JPEG_WIDTH', 'JPEG 宽度(px)'),
   num('woc.JPEG_QUALITY', 'JPEG 质量', '', { min: 1, max: 100 }),
   sw('woc.FAIL_LINK_ONLY_WHEN_EMPTY', '全失败时才发降级链接', '已发出图片就不再刷链接'),
+  divider('定时撤回'),
+  ...recall('woc'),
+  ...recall('woc', 'R18 轮次定时撤回', 'RECALL_R18_', '掷中 R18 的那一次按这两项撤回，不看上面的普通设置'),
   divider('下载与重试'),
   num('woc.FETCH_TIMEOUT_MS', '下载超时(毫秒)', '', { step: 1000 }),
   num('woc.API_TIMEOUT_MS', '图源接口超时(毫秒)', '超时即切下一个源', { step: 1000 }),
@@ -248,6 +256,8 @@ const SCHEMAS = [
   sw('xjj.USE_SHARP', '启用 Sharp 压缩'),
   num('xjj.SHARP_QUALITY', '压缩质量', '', { min: 1, max: 100 }),
   num('xjj.SHARP_WIDTH', '压缩宽度(px)'),
+  divider('定时撤回'),
+  ...recall('xjj'),
   divider('下载'),
   num('xjj.FETCH_TIMEOUT', '接口超时(毫秒)', '', { step: 1000 }),
   num('xjj.DOWNLOAD_TIMEOUT', '下载超时(毫秒)', '', { step: 1000 }),
@@ -263,6 +273,8 @@ const SCHEMAS = [
   sw('xjj_r18.GROUP_SILENT', '群里静默', '仅私聊时，群里完全不接话；关闭则回一句提示'),
   sw('xjj_r18.SEND_REHASH', '被拦截时改哈希重投'),
   str('xjj_r18.BASE_URL', '图源地址'),
+  divider('定时撤回'),
+  ...recall('xjj_r18'),
   divider('图片'),
   num('xjj_r18.IMG_COUNT_MIN', '每次最少张数', '', { min: 1 }),
   num('xjj_r18.IMG_COUNT_MAX', '每次最多张数', '', { min: 1 }),
@@ -313,6 +325,8 @@ const SCHEMAS = [
   num('mjx.RECENT_SIZE', '去重记忆条数', '每个群 / 私聊记住最近发过的多少帖，优先发没发过的'),
   num('mjx.PICK_PAGES', '找新帖最多翻几页', '', { min: 1 }),
   num('mjx.MAX_TRIES', '换帖次数上限', '帖子没图或下不动时最多换几个', { min: 1 }),
+  divider('定时撤回'),
+  ...recall('mjx'),
   divider('下载与压缩'),
   str('mjx.BASE_URL', '图源地址'),
   num('mjx.FETCH_TIMEOUT', '页面超时(毫秒)', '', { step: 1000 }),
@@ -470,6 +484,11 @@ export const planUpdate = (data = {}) => {
   }
   if (!next.woc?.SOURCE_ORDER?.length) errors.push('woc 候选图源至少保留一个')
   if (!String(next.xjj_r18?.CMD_PREFIX ?? '').trim()) errors.push('xjj_r18 指令前缀不能为空')
+  for (const [sec, prefix] of [['woc', 'RECALL_'], ['woc', 'RECALL_R18_'], ['xjj', 'RECALL_'], ['xjj_r18', 'RECALL_'], ['mjx', 'RECALL_']]) {
+    const on = next[sec]?.[`${prefix}ENABLE`]
+    const delay = Number(next[sec]?.[`${prefix}DELAY`])
+    if (on && !(delay >= 1)) errors.push(`${sec}.${prefix}DELAY 开启撤回时延时至少 1 秒`)
+  }
 
   return { entries, errors }
 }

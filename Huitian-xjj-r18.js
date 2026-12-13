@@ -19,10 +19,12 @@ import { execFile } from 'child_process'
 import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock } from './utils/qq-rehash.js'
+import { armRecall, ctxOf, recallSeconds } from './utils/recall.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('xjj_r18')
 const SEND_REHASH = cfg.SEND_REHASH ?? true   // 发送被 QQ 拦下时改图片哈希重投
+const RECALL_SEC  = recallSeconds(cfg.RECALL_ENABLE, cfg.RECALL_DELAY)   // 定时撤回秒数，0 = 不撤
 
 const numOr = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d)
 const listOr = (v, d) => (Array.isArray(v) && v.length ? v.map(String) : d)
@@ -611,7 +613,7 @@ function assertSent (res, how) {
 async function sendImages (e, images, title) {
   const seg = await getSegment()
   const sender = senderOf(e)
-  const ctx = e.group || e.friend
+  const ctx = ctxOf(e)
 
   for (let i = 0; i < images.length; i += BATCH_SIZE) {
     const nodes = images.slice(i, i + BATCH_SIZE).map((b64, k) => ({
@@ -694,6 +696,7 @@ export class xjjR18 extends plugin {
   }
 
   async gate (e) {
+    armRecall(e, RECALL_SEC, 'xjj-r18')   // 各指令都先过这里，之后发的消息都按配置撤回
     if (!r18Allowed(e)) {
       if (!GROUP_SILENT) await e.reply('R18 图源只在私聊开放，群里就别点了~')
       return false
