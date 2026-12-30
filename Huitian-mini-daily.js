@@ -100,6 +100,21 @@ async function getAvailableImage(urls, timeout = 5000) {
 }
 
 /**
+ * 拉取 60s 早报数据:优先 v3 实例,连不上或没图时退回旧的 v2 实例
+ * v3 直接返回业务数据,v2 外面多包一层 { code, message, data }(官方 2027-07-01 停服)
+ */
+async function fetch60s() {
+  try {
+    const d = await fetchJson('https://60s.b23.run/v3/60s')
+    if (d?.image) return d
+    logger.warn('[每日新闻] v3 接口没有返回图片,改用备用接口')
+  } catch (err) {
+    logger.warn(`[每日新闻] v3 接口失败,改用备用接口: ${err.message}`)
+  }
+  return (await fetchJson('https://60s.crystelf.top/v2/60s'))?.data
+}
+
+/**
  * 推送新闻
  * @param e oicq传递的事件参数e
  * @param isAuto 是否为自动推送(0=用户触发,1=定时任务)
@@ -110,9 +125,9 @@ async function pushNews(e, isAuto = 0) {
   }
   let imgUrl, res, timeStr, originalImage
   try {
-    imgUrl = await fetchJson('https://60s.crystelf.top/v2/60s')
-    originalImage = imgUrl?.data?.image
-    timeStr = imgUrl?.data?.date
+    imgUrl = await fetch60s()
+    originalImage = imgUrl?.image
+    timeStr = imgUrl?.date
 
     if (!originalImage) {
       logger.error('[每日新闻] 接口请求失败')
