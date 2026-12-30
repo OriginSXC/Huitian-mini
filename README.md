@@ -12,7 +12,7 @@
 [![gitee](https://img.shields.io/badge/Gitee-%E9%95%9C%E5%83%8F-C71D23?logo=gitee)](https://gitee.com/OriginSXC/Huitian-mini)
 ![deepseek](https://img.shields.io/badge/AI-DeepSeek-4D6BFE)
 
-**GitHub**：<https://github.com/OriginSXC/Huitian-mini> ｜ **Gitee 镜像**：<https://gitee.com/OriginSXC/Huitian-mini>
+**GitHub**：<https://github.com/OriginSXC/Huitian-mini> ｜ **Gitee 镜像**：<https://gitee.com/OriginSXC/Huitian-mini>（更新可能不及时）
 
 </div>
 
@@ -46,12 +46,25 @@
 在 **云崽根目录** 执行：
 
 ```bash
-# GitHub（海外推荐）
+# GitHub（推荐，更新最及时）
 git clone https://github.com/OriginSXC/Huitian-mini.git ./plugins/Huitian-mini
 
-# Gitee 镜像（国内推荐）
+# GitHub 加速（连不上 GitHub 时用，内容与 GitHub 同步）
+git clone https://gh-proxy.com/https://github.com/OriginSXC/Huitian-mini.git ./plugins/Huitian-mini
+
+# Gitee 镜像（备用，更新可能不及时）
 git clone https://gitee.com/OriginSXC/Huitian-mini.git ./plugins/Huitian-mini
 ```
+
+> **⚠️ Gitee 镜像更新不及时**：Gitee 由 GitHub 自动同步，可能比 GitHub 晚几天，新功能和修复请以 GitHub 为准。网络不好时，建议用上面的 GitHub 加速地址。
+>
+> 已经从 Gitee 安装的，在云崽根目录执行下面的命令就能换成加速地址，不用重装，配置也不会丢：
+>
+> ```bash
+> git -C ./plugins/Huitian-mini remote set-url origin https://gh-proxy.com/https://github.com/OriginSXC/Huitian-mini.git
+> ```
+>
+> 之后照常更新即可。加速地址由第三方提供，如果失效，可以把 `gh-proxy.com` 换成 `gh-proxy.org`，或换回 GitHub 原地址。
 
 ### 安装依赖
 
