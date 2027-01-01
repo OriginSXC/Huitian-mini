@@ -139,7 +139,7 @@ WOC 主要从多个 WordPress 站点的公开 REST 接口抓图，**一次 `#woc
 
 ```yaml
 woc:
-  SOURCE_ORDER: [main, coserlab, 4khd, 4kup, coserslove]  # 候选图源清单，删掉某项即不用它
+  # SOURCE_ORDER 是候选图源清单，默认值见 default.yaml，删掉某项即不用它
   SOURCE_PICK: random          # random=每次随机挑一个（默认）；order=按上面顺序依次试
   FALLBACK_ENABLE: true        # 某个源挂了就换下一个
   SOURCE_FAIL_COOLDOWN: 600    # 抓挂的源冷却 600 秒，期间排到队尾而不是直接丢掉
@@ -163,18 +163,16 @@ woc:
 
 > ⚠️ R18 相关分类默认全部关闭。是否开启、在什么场合开启，由使用者自行判断并承担责任。
 
-**`coserslove` 源和 `#woc视频`**：这个源同时有图和视频。站点没有分级标记，普通 cosplay 分类里也混着露骨内容，所以整个源只进 R18 档，`R18_ENABLE` 关着时完全不会用到。带未成年指向标签或标题的图集一律跳过，不可关闭。
+**视频（`#woc视频` / `#wocpro`）**：随机发一条短视频，需要系统装有 `ffmpeg`，并打开 `R18_ENABLE`。
 
 ```yaml
-  COSERSLOVE_CATEGORIES: [cosplay, yuanshen, ...]  # 分类页网址里的拼音，每次随机取一个
-  COSERSLOVE_BLOCK_TAGS: []    # 额外要跳过的标签
-  VIDEO_PRIVATE_ONLY: true     # #woc视频 默认只在私聊开放；false=跟随 R18_PRIVATE_ONLY
+  VIDEO_PRIVATE_ONLY: true     # 默认只在私聊开放；false=跟随 R18_PRIVATE_ONLY
   VIDEO_MAX_SECONDS: 180       # 只挑不超过这个时长的
   VIDEO_MAX_BYTES: 31457280    # 30MB，超过就降清晰度
   VIDEO_H264: true             # HEVC 转 H.264，保证各端能播
 ```
 
-图和视频都需要系统装有 `ffmpeg`（图片是 AVIF，多数只有 ffmpeg 解得开）。没装时图片自动换别的源，视频会提示发不了。视频一般 5~30 秒出片，按 `RECALL_R18_*` 撤回，不受 `R18_RATE` 影响。
+一般 5~30 秒出片，撤回按 `RECALL_R18_*` 走。
 
 **下载容错**
 
@@ -191,7 +189,7 @@ woc:
 
 ---
 
-### XJJ R18 扩展（Fantasy Factory）的配置要点
+### XJJ R18 扩展的配置要点
 
 `Huitian-xjj-r18.js` 单独挂 `#r18xjj` / `#r18xjjpro` 前缀，不改动原 `#xjj` 的任何逻辑：`#黑丝`、`#jk`、`#xjjpro` 仍然归原插件，两条命令互不抢占。
 
@@ -337,7 +335,7 @@ woc:
 * **COS**：`#cos` / `#mys cos`
 * **指定模式**：`#cos icqq` / `#cos ob` / `#cos auto` / `#cos plain`
 * **WOC**：`#woc` / `#卧槽`
-* **WOC 视频**：`#woc视频` / `#wocpro`（R18 图源，默认仅私聊，需要 ffmpeg）
+* **WOC 视频**：`#woc视频` / `#wocpro`（默认仅私聊，需要 ffmpeg）
 * **XJJ 图片**：`#小姐姐` / `#xjj` / `#黑丝` / `#jk` / `#美腿图片`（支持数十种中英分类匹配，混合随机接口）
 * **XJJ 视频**：`#小姐姐视频` / `#xjjpro` / `#黑丝视频` / `#鞠婧祎pro` / `#慢摇视频`（聚合多图床与网红分类直连）
 * **XJJ-R18 图片**：`#r18xjj` / `#r18xjj 2022.06` / `#r18xjj Calliope`（默认仅私聊，群聊静默不响应）
