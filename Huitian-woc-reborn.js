@@ -4,6 +4,9 @@ import Config from './config/config.js'
 import { senderOf } from './utils/botcompat.js'
 import { rehashNodes, looksLikeQQBlock } from './utils/qq-rehash.js'
 import { armRecall, ctxOf, recallSeconds } from './utils/recall.js'
+import { runFfmpeg, makeDir, dropDir, isAvif, avifToJpeg } from './utils/ffmpeg.js'
+import fs from 'fs'
+import path from 'path'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('woc')
@@ -99,6 +102,26 @@ const KUP_EXCLUDE_CATS    = listOr(cfg.KUP_EXCLUDE_CATEGORIES,
 const KUP_REFERER         = cfg.KUP_REFERER || 'https://4kup.net/'
 const KUP_POSTS_PER_PAGE  = cfg.KUP_POSTS_PER_PAGE || 3
 const KUP_GAP             = numOr(cfg.KUP_DOWNLOAD_GAP_MS, DL_GAP_MS)
+
+// ---- coserslove（R18 档，图片 + 视频）----
+// 站点没有分级标记，实测普通游戏分类里也混着露点图，所以整站只进 R18 档
+const CSL_ENABLE          = cfg.COSERSLOVE_ENABLE ?? true
+const CSL_BASE            = String(cfg.COSERSLOVE_BASE || 'https://coserslove.com').replace(/\/+$/, '')
+const CSL_CATEGORIES      = (Array.isArray(cfg.COSERSLOVE_CATEGORIES) ? cfg.COSERSLOVE_CATEGORIES : ['cosplay', 'yuanchuang']).map(String)
+const CSL_ALBUMS          = numOr(cfg.COSERSLOVE_ALBUMS, 3)
+const CSL_IMG_SIZE        = String(cfg.COSERSLOVE_IMG_SIZE || 'lg')      // md=800 / lg=1200 / xl=1920 宽
+const CSL_BLOCK_TAGS      = (Array.isArray(cfg.COSERSLOVE_BLOCK_TAGS) ? cfg.COSERSLOVE_BLOCK_TAGS : []).map(String)
+const CSL_GAP             = numOr(cfg.COSERSLOVE_DOWNLOAD_GAP_MS, DL_GAP_MS)
+
+// ---- #woc视频（来自 coserslove）----
+const VIDEO_ENABLE        = cfg.VIDEO_ENABLE ?? true
+const VIDEO_PRIVATE_ONLY  = cfg.VIDEO_PRIVATE_ONLY ?? true
+const VIDEO_MAX_SEC       = numOr(cfg.VIDEO_MAX_SECONDS, 180)
+const VIDEO_MAX_BYTES     = numOr(cfg.VIDEO_MAX_BYTES, 30 * 1024 * 1024)
+const VIDEO_HEIGHT        = numOr(cfg.VIDEO_HEIGHT, 720)
+const VIDEO_H264          = cfg.VIDEO_H264 ?? true
+const VIDEO_TIMEOUT_MS    = numOr(cfg.VIDEO_TIMEOUT_MS, 120000)
+const FFMPEG_PATH         = String(cfg.FFMPEG_PATH || 'ffmpeg')
 
 // ===================================================
 
@@ -566,8 +589,172 @@ const src4kup = makeWpPostSource({
   enable: KUP_ENABLE
 })
 
+// ===================== 图源⑥：coserslove（图片 + 视频）=====================
+// 没有 REST 接口（站点 robots 也不让碰 /api/），解析静态页面：
+//   分类   /category/{slug}[/{n}]，含视频的 /category/{slug}/with-video[/{n}]
+//   图集   /album/{id}[/{n}]，每页 7 张，原图是 /pic/{id}/{图id}/{md|lg|xl}.avif
+//   视频   /video/{id}，JSON-LD 里有时长和 HLS 地址
+const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+const CSL_PER_PAGE = 7
+// R18 档里任何带未成年指向的图集都不要，写死，不给配置关
+const CSL_MINOR_TAGS = ['luoli', 'xuesheng', 'xiaoxuesheng', 'ertong', 'youer', 'zhengtai']
+const CSL_MINOR_TEXT = /萝莉|蘿莉|幼女|幼态|幼齿|儿童|小学|初中|中学生|高中生|未成年|正太|\bloli(?:con|s)?\b/i
 
-const ALL_SOURCES = [srcShaonvzhi, srcCoserlab, srcMikagogo, src4khd, src4kup]
+const uniqMatches = (html, re) => [...new Set([...html.matchAll(re)].map(m => m[1]))]
+
+async function cslHtml (p) {
+  const buf = await fetchOnce(`${CSL_BASE}${p}`, `${CSL_BASE}/`, API_TIMEOUT_MS)
+  return Buffer.from(buf).toString('utf8')
+}
+
+function cslLd (html, type) {
+  for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
+    try { const j = JSON.parse(m[1]); if (j?.['@type'] === type) return j } catch {}
+  }
+  return null
+}
+
+// 分类列表的总页数：第 1 页的翻页条里带最后一页
+function cslMaxPage (base) {
+  return cachedMaxPage(`ys:woc:csl:max_page:${base}`, async () => {
+    const html = await cslHtml(base)
+    return Math.max(1, ...uniqMatches(html, new RegExp(`href="${base}/(\\d+)[#"]`, 'g')).map(Number))
+  })
+}
+
+async function cslAlbumIds (base, p) {
+  const html = await cslHtml(p > 1 ? `${base}/${p}` : base)
+  return shuffleArr(uniqMatches(html, new RegExp(`href="/album/(${UUID})"`, 'g')))
+}
+
+// 读图集首页；被拦的返回 null
+async function cslAlbum (id) {
+  const html = await cslHtml(`/album/${id}`)
+  const ld = cslLd(html, 'Article')
+  const title = String(ld?.headline || '')
+  const tags = uniqMatches(html, /href="\/tag\/([^"]+)"/g)
+  // 读不到标题说明页面结构变了，过滤也就失效了，宁可不要
+  if (!title) return null
+  if (tags.some(t => CSL_MINOR_TAGS.includes(t) || CSL_BLOCK_TAGS.includes(t))) return null
+  if (CSL_MINOR_TEXT.test(`${title} ${ld.description || ''}`)) return null
+  return {
+    id, title, html,
+    pages: Math.max(1, ...uniqMatches(html, new RegExp(`href="/album/${id}/(\\d+)"`, 'g')).map(Number)),
+    videos: uniqMatches(html, new RegExp(`href="/video/(${UUID})"`, 'g'))
+  }
+}
+
+// 实测站点约八成 AVIF 用 sharp 自带的解码器解不开，没有 ffmpeg 基本出不了图
+let ffmpegOk = null
+async function hasFfmpeg () {
+  if (ffmpegOk === null) ffmpegOk = (await runFfmpeg(['-version'], { bin: FFMPEG_PATH, timeoutMs: 10000 })).ok
+  return ffmpegOk
+}
+
+const srcCoserslove = {
+  key: 'coserslove',
+  name: 'coserslove',
+  referer: `${CSL_BASE}/`,
+  gapMs: CSL_GAP,
+  enable: CSL_ENABLE,
+  imgUpgrade: u => u.replace(/\/md\.avif$/, `/${CSL_IMG_SIZE}.avif`),
+  available (r18) { return !!r18 && this.enable !== false && CSL_CATEGORIES.length > 0 },
+  cats (r18) { return r18 ? CSL_CATEGORIES.slice() : [] },
+  maxPage (cat) { return cslMaxPage(`/category/${cat}`) },
+
+  async page (p, cat) {
+    if (!await hasFfmpeg()) throw new Error('没有可用的 ffmpeg，解不开这个源的 AVIF 图片')
+    const ids = await cslAlbumIds(`/category/${cat}`, p)
+    const groups = []
+    let blocked = 0
+    for (const id of ids.slice(0, CSL_ALBUMS * 3)) {
+      if (groups.length >= CSL_ALBUMS) break
+      const album = await cslAlbum(id)
+      if (!album) { blocked++; continue }
+      // 从随机一页开始，连着取够一次要发的张数
+      const need = Math.min(album.pages, Math.ceil(MAX_TOTAL / CSL_PER_PAGE))
+      const start = randInt(album.pages - need + 1)
+      const urls = []
+      const pagesToRead = Array.from({ length: need }, (_, i) => start + i)
+      if (start > 1) pagesToRead.push(start - 1)      // 最后一页常不满 7 张，往前补一页
+      for (const n of pagesToRead) {
+        if (urls.length >= MAX_TOTAL) break
+        const html = n === 1 ? album.html : await cslHtml(`/album/${id}/${n}`)
+        for (const pic of uniqMatches(html, new RegExp(`/pic/${id}/(${UUID})/`, 'g'))) {
+          urls.push(`https://img.coserslove.com/pic/${id}/${pic}/md.avif`)
+        }
+      }
+      if (urls.length) groups.push(Array.from(new Set(urls)))
+    }
+    if (blocked) Bot?.logger?.mark?.(`[woc] coserslove 本页按标签 / 标题拦掉 ${blocked} 组`)
+    if (!groups.length) throw new Error(`coserslove 分类 ${cat} 第 ${p} 页没有可用图集`)
+    Bot?.logger?.mark?.(`[woc] coserslove 分类 ${cat} 第 ${p} 页，取到 ${groups.length} 组`)
+    return groups
+  }
+}
+
+// 随机挑一条时长合适的视频，返回 { title, seconds, master }
+async function cslPickVideo () {
+  const cat = pickOne(CSL_CATEGORIES)
+  const base = `/category/${cat}/with-video`
+  const ids = await cslAlbumIds(base, randInt(await cslMaxPage(base)))
+  for (const id of ids.slice(0, 4)) {
+    const album = await cslAlbum(id)
+    if (!album?.videos.length) continue
+    // 图集页只挂第一条，视频页里才有同一图集的其它几条
+    const first = await cslHtml(`/video/${album.videos[0]}`)
+    const all = [album.videos[0], ...uniqMatches(first, new RegExp(`href="/video/(${UUID})"`, 'g'))]
+    for (const vid of shuffleArr([...new Set(all)]).slice(0, 3)) {
+      const html = vid === album.videos[0] ? first : await cslHtml(`/video/${vid}`)
+      // 视频页也会挂别的图集的推荐，只认同一图集的，否则绕过了上面的过滤
+      const ld = cslLd(html, 'VideoObject')
+      if (!String(ld?.thumbnailUrl || '').includes(`/pic/${id}/`)) continue
+      const t = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/.exec(ld?.duration || '')
+      const seconds = t ? (Number(t[1]) || 0) * 3600 + (Number(t[2]) || 0) * 60 + (Number(t[3]) || 0) : 0
+      if (!/^https:\/\/.+\.m3u8$/.test(ld?.contentUrl || '') || !seconds || seconds > VIDEO_MAX_SEC) continue
+      return { title: album.title, seconds, master: ld.contentUrl }
+    }
+  }
+  return null
+}
+
+// HLS 各档地址，从不超过 VIDEO_HEIGHT 的最高档往下排
+async function hlsVariants (master) {
+  const text = Buffer.from(await fetchOnce(master, `${CSL_BASE}/`, API_TIMEOUT_MS)).toString('utf8')
+  const list = []
+  for (const m of text.matchAll(/#EXT-X-STREAM-INF:[^\n]*\r?\n([^#\s]+)/g)) {
+    list.push({ url: new URL(m[1], master).href, height: Number(/(\d+)p\.m3u8/.exec(m[1])?.[1]) || 0 })
+  }
+  if (!list.length) return [master]
+  list.sort((a, b) => b.height - a.height)
+  const fit = list.filter(v => v.height <= VIDEO_HEIGHT)
+  return (fit.length ? fit : list.slice(-1)).map(v => v.url)
+}
+
+// 下载成 mp4，返回文件路径；超过体积上限就降一档，都不行返回 null
+async function fetchHlsVideo (master, dir) {
+  const ff = (args) => runFfmpeg(['-v', 'error', '-y', ...args], { bin: FFMPEG_PATH, timeoutMs: VIDEO_TIMEOUT_MS })
+  for (const url of await hlsVariants(master)) {
+    const raw = path.join(dir, 'raw.mp4')
+    const got = await ff(['-rw_timeout', '15000000', '-user_agent', 'Mozilla/5.0', '-i', url, '-c', 'copy', '-movflags', '+faststart', raw])
+    if (!got.ok) { Bot?.logger?.warn?.(`[woc] 视频下载失败：${got.out.slice(-200)}`); continue }
+    let file = raw
+    // 站点多数是 HEVC，电脑端 QQ 和部分手机放不出来，转成 H.264
+    const info = await runFfmpeg(['-hide_banner', '-i', raw], { bin: FFMPEG_PATH, timeoutMs: 10000 })
+    if (VIDEO_H264 && !/Video: h264/.test(info.out)) {
+      const out = path.join(dir, 'h264.mp4')
+      const r = await ff(['-i', raw, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', out])
+      if (r.ok) file = out
+      else { Bot?.logger?.warn?.(`[woc] 视频转 H.264 失败，${r.killed ? '超时' : r.out.slice(-200)}`); continue }
+    }
+    const size = fs.statSync(file).size
+    if (size <= VIDEO_MAX_BYTES) return file
+    Bot?.logger?.mark?.(`[woc] 视频 ${(size / 1048576).toFixed(1)}MB 超出上限，换低一档`)
+  }
+  return null
+}
+
+const ALL_SOURCES = [srcShaonvzhi, srcCoserlab, srcMikagogo, src4khd, src4kup, srcCoserslove]
 
 // 按 yaml 里的 SOURCE_ORDER 排序，并过滤掉禁用 / R18 关闭时的 r18 源
 // 候选图源：SOURCE_ORDER 里列了、没被禁用、且这一档有分类可用的
@@ -776,11 +963,22 @@ async function fetchArrayBuffer (url, referer = '', timeoutMs = FETCH_TIMEOUT_MS
 
 async function toBase64DataURL (sharpLib, arrBuf) {
   try {
+    const shrink = b => sharpLib(b)
+      .resize({ width: JPEG_WIDTH, withoutEnlargement: true })
+      .jpeg({ quality: JPEG_QUALITY })
+      .toBuffer()
+    if (isAvif(Buffer.from(arrBuf))) {
+      // QQ 不认 AVIF，必须转；sharp 自带的解码器解不开部分 AVIF，换 ffmpeg 解
+      const avif = Buffer.from(arrBuf)
+      let out = sharpLib ? await shrink(avif).catch(() => null) : null
+      if (!out) {
+        out = await avifToJpeg(avif, FFMPEG_PATH)
+        if (out && sharpLib) out = await shrink(out)
+      }
+      return out ? `base64://${out.toString('base64')}` : null
+    }
     if (sharpLib) {
-      const out = await sharpLib(Buffer.from(arrBuf))
-        .resize({ width: JPEG_WIDTH, withoutEnlargement: true })
-        .jpeg({ quality: JPEG_QUALITY })
-        .toBuffer()
+      const out = await shrink(Buffer.from(arrBuf))
       return `base64://${out.toString('base64')}`
     } else {
       return `base64://${Buffer.from(arrBuf).toString('base64')}`
@@ -931,6 +1129,9 @@ function buildNodes (refs, batchIndex, batchCount, seg, uin, name) {
   return { nodesOB, nodesIcqq }
 }
 
+// 同一个群 / 私聊同时只跑一单视频
+const videoBusy = new Map()
+
 export class example extends plugin {
   constructor () {
     super({
@@ -939,9 +1140,50 @@ export class example extends plugin {
       event: 'message',
       priority: 5000,
       rule: [
+        { reg: '^#(?:[Ww][Oo][Cc]|卧槽)\\s*(?:视频|[Pp][Rr][Oo])$', fnc: 'wocVideo' },
         { reg: '^#?(?:[Ww][Oo][Cc]|卧槽)(?:$|\\s|[，。,.!?！？])', fnc: 'woc' }
       ]
     })
+  }
+
+  async wocVideo (e) {
+    if (!VIDEO_ENABLE || !CSL_ENABLE || !CSL_CATEGORIES.length) return false
+    if (!R18_ENABLE) return e.reply('视频来自 R18 图源，需要先打开 R18 总开关')
+    if (!r18Allowed(e) || (VIDEO_PRIVATE_ONLY && !isPrivateChat(e))) return e.reply('视频只在私聊开放哦~')
+
+    const key = e.group_id ? `g${e.group_id}` : `u${e.user_id}`
+    if (Date.now() - (videoBusy.get(key) || 0) < 5 * 60e3) return e.reply('上一条视频还在处理，稍等一下~')
+    videoBusy.set(key, Date.now())
+    armRecall(e, RECALL_R18_SEC, 'woc-R18')
+    const dir = makeDir('woc_video')
+    try {
+      if (!await hasFfmpeg()) return e.reply('没有装 ffmpeg，发不了视频')
+      await e.reply('本小姐正在挑视频，大约要半分钟...')
+
+      let file = null
+      let video = null
+      for (let i = 0; i < 4 && !file; i++) {
+        try {
+          video = await cslPickVideo()
+          if (video) file = await fetchHlsVideo(video.master, dir)
+        } catch (err) {
+          Bot?.logger?.warn?.(`[woc] 第 ${i + 1} 次挑视频失败：${describeErr(err)}`)
+        }
+      }
+      if (!file) return e.reply('这会儿没挑到合适的视频，稍后再试~')
+
+      Bot?.logger?.mark?.(`[woc] 视频「${video.title}」${video.seconds} 秒 ${(fs.statSync(file).size / 1048576).toFixed(1)}MB`)
+      await e.reply(`🎬 ${video.title}`)
+      const seg = global.segment || await getSegment()
+      assertSent(await e.reply(seg.video(`file://${file}`)), 'video')
+    } catch (err) {
+      Bot?.logger?.error?.('[woc] 视频发送失败: ' + errText(err))
+      await e.reply('视频拿到了，但发送出错了~')
+    } finally {
+      videoBusy.delete(key)
+      setTimeout(() => dropDir(dir), 60e3)   // 协议端可能还在读文件，晚点再删
+    }
+    return true
   }
 
   async woc (e) {

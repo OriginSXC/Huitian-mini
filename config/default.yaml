@@ -105,7 +105,8 @@ woc:
   # 候选图源清单，删掉某个 key 即等于不用它
   # mikagogo 暂时摘掉：它正文常抠不到图，要退回媒体库取封面，一组里 5 张会来自不同文章、不成套。
   # 想恢复就把 mikagogo 加回列表（两个 yaml 都要改，见下方说明）
-  SOURCE_ORDER: [main, coserlab, 4khd, 4kup]
+  # coserslove 只有 R18 档，R18_ENABLE 关着时不会用到
+  SOURCE_ORDER: [main, coserlab, 4khd, 4kup, coserslove]
   # random = 每次随机挑一个源（默认），挂了再随机换下一个；order = 按上面的顺序依次试
   SOURCE_PICK: random
   # 某个源抓挂后冷却多少秒：冷却期内不是被丢掉，而是排到最后，全挂时还能兜住。0 = 不冷却
@@ -115,7 +116,8 @@ woc:
   SOURCE_WEIGHTS: {}
   SOURCE_WEIGHTS_R18:
     4khd: 5                      # R18 档体量数万篇
-    4kup: 1                      # R18 档只有 259 篇，抽中概率压到 1/6
+    4kup: 1                      # R18 档只有 259 篇，抽中概率压低
+    coserslove: 3                # 约 8400 组
 
   # ---- main：主站 shaonvzhi ----
   SNZ_BASE: https://shaonvzhi.top/wp-json/wp/v2
@@ -161,6 +163,29 @@ woc:
   KUP_REFERER: https://4kup.net/
   KUP_POSTS_PER_PAGE: 3
   KUP_DOWNLOAD_GAP_MS: 250       # blogger.googleusercontent.com 不限流
+
+  # ---- coserslove（解析网页，图片 + 视频，需要 ffmpeg）----
+  # 站点没有分级标记，普通游戏分类里也混着露点图，所以整站只进 R18 档。
+  # 带未成年指向标签 / 标题的图集一律跳过，这条写死在代码里。
+  COSERSLOVE_ENABLE: true
+  COSERSLOVE_BASE: https://coserslove.com
+  COSERSLOVE_CATEGORIES: [cosplay, yuanchuang, yuanshen, bilanhangxian, mingrifangzhou, benghuaixingqiongtiedao, mingchao, juequling, shenglinvshenniji, nierjixiejiyuan, fategrandorder]
+    # 分类页网址里的拼音：/category/<这一段>；每次随机取一个
+  COSERSLOVE_BLOCK_TAGS: []      # 额外要跳过的标签（/tag/<这一段>），例如 kunbang
+  COSERSLOVE_ALBUMS: 3           # 每次抓几组进缓存池
+  COSERSLOVE_IMG_SIZE: lg        # md=800 / lg=1200 / xl=1920 宽；发送前会压到 JPEG_WIDTH
+  COSERSLOVE_DOWNLOAD_GAP_MS: 250
+
+  # ---- #woc视频（来自 coserslove，需要 ffmpeg）----
+  # 要先开 R18_ENABLE；撤回按 RECALL_R18_* 走
+  VIDEO_ENABLE: true
+  VIDEO_PRIVATE_ONLY: true       # true：视频只在私聊开放；false：跟随 R18_PRIVATE_ONLY
+  VIDEO_MAX_SECONDS: 180         # 只挑不超过这个时长的
+  VIDEO_MAX_BYTES: 31457280      # 30MB，超过就降清晰度，还超就换一条
+  VIDEO_HEIGHT: 720              # 清晰度上限：480 / 720 / 1080
+  VIDEO_H264: true               # 站点多数是 HEVC，转成 H.264 保证各端能播；关掉出片更快但部分设备黑屏
+  VIDEO_TIMEOUT_MS: 120000       # 单步下载 / 转码超时
+  FFMPEG_PATH: ffmpeg
 
 
 # 小姐姐图片配置

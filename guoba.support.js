@@ -74,7 +74,7 @@ const PICK_ORDER = [
   { label: '按原顺序 (order)', value: 'order' },
   { label: '倒序 (reverse)', value: 'reverse' }
 ]
-const WOC_SOURCES = ['main', 'coserlab', 'mikagogo', '4khd', '4kup']
+const WOC_SOURCES = ['main', 'coserlab', 'mikagogo', '4khd', '4kup', 'coserslove']
 const weights = (field, label, help) => ({
   field, label, bottomHelpMessage: help, component: 'GSubForm', kind: 'weights',
   componentProps: {
@@ -245,6 +245,23 @@ const SCHEMAS = [
   num('woc.KUP_DOWNLOAD_GAP_MS', '图间隔(毫秒)', '', { step: 50 }),
   str('woc.KUP_IMG_SIZE', '取图尺寸', 's0 = 原图'),
   num('woc.KUP_MAX_AGE_DAYS', '帖子最大天数', '更早的帖子图已被清；0 = 不限'),
+  divider('coserslove 源（仅 R18）'),
+  sw('woc.COSERSLOVE_ENABLE', '启用', '站点没有分级，只在 R18 轮次使用；#woc视频 也来自这里'),
+  str('woc.COSERSLOVE_BASE', '站点地址'),
+  tags('woc.COSERSLOVE_CATEGORIES', '分类', '分类页网址里的拼音，每次随机取一个'),
+  tags('woc.COSERSLOVE_BLOCK_TAGS', '跳过的标签', '标签页网址里的拼音；带这些标签的图集和视频不要'),
+  num('woc.COSERSLOVE_ALBUMS', '每次抓几组', '', { min: 1 }),
+  sel('woc.COSERSLOVE_IMG_SIZE', '取图尺寸', [{ label: '800 宽 (md)', value: 'md' }, { label: '1200 宽 (lg)', value: 'lg' }, { label: '1920 宽 (xl)', value: 'xl' }]),
+  num('woc.COSERSLOVE_DOWNLOAD_GAP_MS', '图间隔(毫秒)', '', { step: 50 }),
+  divider('#woc视频'),
+  sw('woc.VIDEO_ENABLE', '启用', '需要 ffmpeg，并打开 R18 总开关'),
+  sw('woc.VIDEO_PRIVATE_ONLY', '仅私聊', '关闭后跟随「R18 仅私聊」'),
+  num('woc.VIDEO_MAX_SECONDS', '最长时长(秒)', '', { min: 10, step: 10 }),
+  num('woc.VIDEO_MAX_BYTES', '体积上限(字节)', '超过就降清晰度，还超就换一条', { step: 1048576 }),
+  num('woc.VIDEO_HEIGHT', '清晰度上限', '480 / 720 / 1080', { min: 240 }),
+  sw('woc.VIDEO_H264', '转成 H.264', '关掉出片更快，但部分设备会黑屏'),
+  num('woc.VIDEO_TIMEOUT_MS', '单步超时(毫秒)', '', { step: 1000 }),
+  str('woc.FFMPEG_PATH', 'ffmpeg 路径'),
 
   /* ---------------- 小姐姐 ---------------- */
   tab('小姐姐 (xjj)'),

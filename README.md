@@ -34,7 +34,7 @@
 | 今日早报 | `#今日早报` | ✅（默认 09:30） | `node-fetch` `node-schedule` | 拉取“60s 早报”图片并推送 |
 | 摸鱼日历 | `#摸鱼日历` | ✅（默认 09:00） | `node-fetch` `node-schedule` | 拉取摸鱼人日历并推送 |
 | 米游社 COS（reborn） | `#cos` / `mys cos`（可加 `ob/icqq/auto/plain`） | ✅（默认 12:08:30） | `node-fetch` `node-schedule` `sharp` | 随机抓取米游社贴子图片，分批合并转发 |
-| WOC 抓图（reborn） | `#woc` / `#卧槽` | ❌ | `sharp` | 多站 WP 接口抓图 → 强制 Base64 → 分批合并转发（优先 icqq）；随机选源、死链自动换图、可选 R18 分档 |
+| WOC 抓图（reborn） | `#woc` / `#卧槽`；视频：`#woc视频` / `#wocpro` | ❌ | `sharp` `ffmpeg`（可选） | 多站抓图 → 强制 Base64 → 分批合并转发（优先 icqq）；随机选源、死链自动换图、可选 R18 分档 |
 | XJJ 极速增强版 | `#xjj` / `#黑丝`；视频：`#xjjpro` / `#jk视频` 等 | ❌ | `node-fetch` `sharp` | 多接口聚合，支持中英文别名分类（JK/黑丝/美腿/变装/网红系列等）；图源失败自动换源并冷却、视频死链自动换条、同群防并发刷屏 |
 | XJJ R18 扩展 | `#r18xjj`；视频：`#r18xjjpro` | ❌ | `node-fetch` `sharp` `ffmpeg`（可选） | 静态目录站（h5ai）抓图，按月份/套图名检索；站点视频与合成幻灯片按 `VIDEO_NATIVE_RATE` 分配（默认一半一半），缺 ffmpeg 自动走原生；默认仅私聊 |
 | 买家秀 | `#mjx`；`#mjx 分类名`；`#mjx分类` | ❌ | `node-fetch` `sharp`（可选） | 随机抽一个帖子，整组图（3~9 张）连同帖子标题打包成合并转发；分类从站点导航实时读取（美胸秀/美腿秀/制服秀），分类名可省略「秀」或用序号 |
@@ -133,13 +133,13 @@ mys_cos:
 
 ### WOC 抓图的配置要点
 
-WOC 从多个 WordPress 站点的公开 REST 接口抓图，**一次 `#woc` 的若干张图来自同一个站的同一篇文章**（整套图集），不会跨站拼凑。
+WOC 主要从多个 WordPress 站点的公开 REST 接口抓图，**一次 `#woc` 的若干张图来自同一个站的同一篇文章**（整套图集），不会跨站拼凑。
 
 **图源选取**
 
 ```yaml
 woc:
-  SOURCE_ORDER: [main, coserlab, 4khd, 4kup, bestgirlsexy]  # 候选图源清单，删掉某项即不用它
+  SOURCE_ORDER: [main, coserlab, 4khd, 4kup, coserslove]  # 候选图源清单，删掉某项即不用它
   SOURCE_PICK: random          # random=每次随机挑一个（默认）；order=按上面顺序依次试
   FALLBACK_ENABLE: true        # 某个源挂了就换下一个
   SOURCE_FAIL_COOLDOWN: 600    # 抓挂的源冷却 600 秒，期间排到队尾而不是直接丢掉
@@ -162,6 +162,19 @@ woc:
 ```
 
 > ⚠️ R18 相关分类默认全部关闭。是否开启、在什么场合开启，由使用者自行判断并承担责任。
+
+**`coserslove` 源和 `#woc视频`**：这个源同时有图和视频。站点没有分级标记，普通 cosplay 分类里也混着露骨内容，所以整个源只进 R18 档，`R18_ENABLE` 关着时完全不会用到。带未成年指向标签或标题的图集一律跳过，不可关闭。
+
+```yaml
+  COSERSLOVE_CATEGORIES: [cosplay, yuanshen, ...]  # 分类页网址里的拼音，每次随机取一个
+  COSERSLOVE_BLOCK_TAGS: []    # 额外要跳过的标签
+  VIDEO_PRIVATE_ONLY: true     # #woc视频 默认只在私聊开放；false=跟随 R18_PRIVATE_ONLY
+  VIDEO_MAX_SECONDS: 180       # 只挑不超过这个时长的
+  VIDEO_MAX_BYTES: 31457280    # 30MB，超过就降清晰度
+  VIDEO_H264: true             # HEVC 转 H.264，保证各端能播
+```
+
+图和视频都需要系统装有 `ffmpeg`（图片是 AVIF，多数只有 ffmpeg 解得开）。没装时图片自动换别的源，视频会提示发不了。视频一般 5~30 秒出片，按 `RECALL_R18_*` 撤回，不受 `R18_RATE` 影响。
 
 **下载容错**
 
@@ -324,6 +337,7 @@ woc:
 * **COS**：`#cos` / `#mys cos`
 * **指定模式**：`#cos icqq` / `#cos ob` / `#cos auto` / `#cos plain`
 * **WOC**：`#woc` / `#卧槽`
+* **WOC 视频**：`#woc视频` / `#wocpro`（R18 图源，默认仅私聊，需要 ffmpeg）
 * **XJJ 图片**：`#小姐姐` / `#xjj` / `#黑丝` / `#jk` / `#美腿图片`（支持数十种中英分类匹配，混合随机接口）
 * **XJJ 视频**：`#小姐姐视频` / `#xjjpro` / `#黑丝视频` / `#鞠婧祎pro` / `#慢摇视频`（聚合多图床与网红分类直连）
 * **XJJ-R18 图片**：`#r18xjj` / `#r18xjj 2022.06` / `#r18xjj Calliope`（默认仅私聊，群聊静默不响应）
