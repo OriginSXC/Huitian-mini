@@ -205,6 +205,9 @@ xjj:
   FETCH_TIMEOUT: 8000
   DOWNLOAD_TIMEOUT: 15000
   SOURCE_COOLDOWN_MIN: 10        # 图源失败后冷却分钟数（连续失败翻倍，最长 6 小时），冷却中的只在其它图源全挂时兜底
+  # 停用连不上的图片源，写完整 id 或冒号前的前缀（= 该站全部）。有的网络走代理时连死地址会让机器人卡几秒
+  # 可用 id：yujn:heisi.php / yujn:baisi.php / yujn:jk.php / yujn:tui.php / xxapi / 3650000 / imgapi
+  DISABLED_SOURCES: []
   VIDEO_MAX_TRIES: 4             # 视频遇到死链时最多换几条
 
 

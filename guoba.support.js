@@ -279,6 +279,7 @@ const SCHEMAS = [
   num('xjj.FETCH_TIMEOUT', '接口超时(毫秒)', '', { step: 1000 }),
   num('xjj.DOWNLOAD_TIMEOUT', '下载超时(毫秒)', '', { step: 1000 }),
   num('xjj.SOURCE_COOLDOWN_MIN', '失败图源冷却(分钟)', '连续失败翻倍，最长 6 小时；冷却中的只在其它源全挂时兜底'),
+  tags('xjj.DISABLED_SOURCES', '停用的图片源', '自己网络连不上的源，写 xxapi / imgapi / 3650000，或单个如 yujn:tui.php'),
   num('xjj.VIDEO_MAX_TRIES', '视频死链最多换几条', '', { min: 1 }),
 
   /* ---------------- 小姐姐 R18 ---------------- */

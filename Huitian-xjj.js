@@ -25,6 +25,8 @@ const FETCH_TIMEOUT        = cfg.FETCH_TIMEOUT || 8000
 const DOWNLOAD_TIMEOUT     = cfg.DOWNLOAD_TIMEOUT || 15000
 
 const SOURCE_COOLDOWN_MIN  = cfg.SOURCE_COOLDOWN_MIN || 10    // 图源失败后的冷却分钟数，连续失败翻倍，最长 6 小时
+// 本机停用的图片源：写完整 id（yujn:tui.php）或冒号前的前缀（xxapi = 该站全部）
+const DISABLED_SOURCES     = (Array.isArray(cfg.DISABLED_SOURCES) ? cfg.DISABLED_SOURCES : []).map(String)
 const VIDEO_MAX_TRIES      = cfg.VIDEO_MAX_TRIES || 4         // 视频死链（对象存储 404）时最多换几条
 // ===========================================
 
@@ -56,8 +58,7 @@ const VID_YUJN_MAP = {
 
 // 不分类的随机视频接口（返回 JSON），只进盲盒
 const VID_JSON_APIS = [
-  { id: 'yujn:zzxjj', url: `${YUJN_BASE}zzxjj.php?type=json`, pick: j => j?.data && { url: j.data, title: j.title || '' } },
-  { id: 'kuleu:mp4', url: 'https://api.kuleu.com/api/MP4_xiaojiejie?type=json', pick: j => j?.mp4_video && { url: j.mp4_video, title: '' } }
+  { id: 'yujn:zzxjj', url: `${YUJN_BASE}zzxjj.php?type=json`, pick: j => j?.data && { url: j.data, title: j.title || '' } }
 ];
 
 // 中英文别名映射器
@@ -218,8 +219,11 @@ const IMG_RANDOM_SOURCES = [
   }
 ];
 
+const isDisabled = (id) => DISABLED_SOURCES.includes(id) || DISABLED_SOURCES.includes(id.split(':')[0])
+
 // 依次从图源里凑够 want 张；先试健康的，冷却中的只在一张都没拿到时兜底
 async function collectImages(sources, want) {
+  sources = sources.filter(s => !isDisabled(s.id))
   const images = []
   const seen = new Set()
   const healthy = shuffle(sources.filter(s => !isCooling(s.id)))
