@@ -2,6 +2,7 @@ import plugin from '../../lib/plugins/plugin.js'
 import fetch from 'node-fetch'
 import Config from './config/config.js'
 import { normalizeId } from './utils/botcompat.js'
+import { correctedNews, isOldArticle, liveNewsText } from './utils/sixty.js'
 
 // ====== 读取 YAML 配置 ======
 const cfg = Config.get('daily')
@@ -123,7 +124,7 @@ async function pushNews(e, isAuto = 0) {
   if (e.msg) {
     logger.info('[用户命令]', e.msg)
   }
-  let imgUrl, res, timeStr, originalImage
+  let imgUrl, res, text, timeStr, originalImage
   try {
     imgUrl = await fetch60s()
     originalImage = imgUrl?.image
@@ -145,8 +146,18 @@ async function pushNews(e, isAuto = 0) {
       return
     }
 
-    // ② 判断接口返回的 URL 是不是已知格式
-    if (isKnownImageFormat(originalImage, timeStr)) {
+    // ② 上游有时会把旧文章当成今天的，先核对；不对就找更正后的，还没更正就发文字新闻
+    const day = timeStr.slice(0, 10)
+    const isOld = await isOldArticle(imgUrl, fetchJson)
+    if (isOld && !(await correctedNews(day, fetchJson))) {
+      logger.warn('[每日新闻] 今天的早报是旧文章,上游还没更正,改发实时新闻')
+      text = await liveNewsText(day, fetchJson)
+    } else if (isOld) {
+      logger.warn('[每日新闻] 接口给的是旧文章,改用更正后的早报图')
+      res = await getAvailableImage(buildImageUrls(day).slice(0, 2)) // 后两个是 CDN,可能还缓存着错的
+      if (!res) text = await liveNewsText(day, fetchJson)
+    // ③ 判断接口返回的 URL 是不是已知格式
+    } else if (isKnownImageFormat(originalImage, timeStr)) {
       // 是已知格式 → 走多 CDN 容错
       const urls = buildImageUrls(timeStr)
       if (!urls.includes(originalImage)) urls.push(originalImage)
@@ -170,13 +181,13 @@ async function pushNews(e, isAuto = 0) {
     return
   }
 
-  // ③ 走到这里 res 一定是有效的图片 URL
+  // ④ 走到这里 res 是有效的图片 URL,或者 text 是文字新闻
   try {
-    const segment = await getSegment()
+    const msg = text || (await getSegment()).image(res)
     if (isAuto) {
-      await e.sendMsg(segment.image(res))
+      await e.sendMsg(msg)
     } else {
-      await e.reply(segment.image(res))
+      await e.reply(msg)
     }
   } catch (err) {
     logger.error(`[每日新闻] 发送失败: ${err?.message || JSON.stringify(err)}`)
